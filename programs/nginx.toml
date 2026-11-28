@@ -46,68 +46,30 @@ env = { TEST_NGINX_BINARY = "{prefix}/sbin/nginx" }
 failures = "prove"
 
 # ---- benchmark --------------------------------------------------------------------------
-# nginx con un worker sul core 1, wrk (2 thread) sui core 2 e 3: servono almeno
-# 4 vCPU. nginx viene avviato e fermato per ogni misura; le configurazioni si
-# alternano. Valori in richieste al secondo.
+# nginx con un worker sul core 1, wrk (2 thread, 64 connessioni, 10 s) sui core 2 e 3:
+# servono almeno 4 vCPU. nginx viene avviato e fermato per ogni misura; le configurazioni
+# si alternano. Valori: richieste al secondo (wrk; errore con risposte non 2xx/3xx o
+# errori di socket).
+# Il comando del server prepara la sua cartella (configurazione e file serviti) nella
+# cartella di build, poi esegue nginx con exec: il pid resta il suo e riceve SIGQUIT
+# (arresto ordinato del master; nginx.conf ha `daemon off`).
 [bench]
-unit = "req/s"
-better = "higher"
-params = { duration = "10", connections = "64" }
-# {run}: cartella temporanea del benchmark; {assets}: programs/nginx/
-setup = [
-    ["mkdir", "-p", "{run}/html", "{run}/logs"],
-    ["cp", "{assets}/nginx.conf", "{run}/nginx.conf"],
-    ["cp", "{src}/docs/html/index.html", "{run}/html/small.html"],
-    ["cp", "{src}/src/http/ngx_http_core_module.c", "{run}/html/100k.html"],
-    ["truncate", "-s", "102400", "{run}/html/100k.html"],
-    ["cp", "{run}/html/100k.html", "{run}/html/gzip.html"],
-]
-
-
-[bench.server]
-scope = "case"                # un avvio per misura
-cmd = ["{prefix}/sbin/nginx", "-p", "{run}", "-c", "nginx.conf"]
-ready = { port = 18080 }
-stop = "QUIT"                 # arresto ordinato del master (daemon off: è un figlio di btp)
-cpus = "1"
-
+repeat = 5
+warmup = 1
 
 # file da 612 byte: domina il codice di nginx (parsing, header, eventi)
 [[bench.case]]
+kind = "client-server"
 name = "small"
-cmd = ["{repos.wrk}/wrk", "-t2", "-c{connections}", "-d{duration}s",
-    "http://127.0.0.1:18080/small.html"]
-cpus = "2,3"
-parser = "wrk"                # "Requests/sec:"; errore con risposte non 2xx o errori di socket
-
-# file da 100 KB: più peso a sendfile e al kernel
-[[bench.case]]
-name = "100k"
-cmd = ["{repos.wrk}/wrk", "-t2", "-c{connections}", "-d{duration}s",
-    "http://127.0.0.1:18080/100k.html"]
-cpus = "2,3"
-parser = "wrk"
-
-# 100 KB compressi al volo (gzip, zlib di sistema)
-[[bench.case]]
-name = "gzip"
-cmd = ["{repos.wrk}/wrk", "-t2", "-c{connections}", "-d{duration}s",
-    "-H", "Accept-Encoding: gzip", "http://127.0.0.1:18080/gzip.html"]
-cpus = "2,3"
-parser = "wrk"
-
-# una connessione nuova per richiesta: accept, pool, chiusura
-[[bench.case]]
-name = "close"
-cmd = ["{repos.wrk}/wrk", "-t2", "-c{connections}", "-d{duration}s",
-    "-H", "Connection: close", "http://127.0.0.1:18080/small.html"]
-cpus = "2,3"
-parser = "wrk"
-
-# reverse proxy verso il secondo server dello stesso processo (upstream, keep-alive)
-[[bench.case]]
-name = "proxy"
-cmd = ["{repos.wrk}/wrk", "-t2", "-c{connections}", "-d{duration}s",
-    "http://127.0.0.1:18080/proxy/small.html"]
-cpus = "2,3"
-parser = "wrk"
+server = { cmd = ["sh", "-c", """\
+mkdir -p {build}/bench-run/html {build}/bench-run/logs && \
+cp {assets}/nginx.conf {build}/bench-run/nginx.conf && \
+cp {src}/docs/html/index.html {build}/bench-run/html/small.html && \
+head -c 102400 {src}/src/http/ngx_http_core_module.c > {build}/bench-run/html/100k.html && \
+cp {build}/bench-run/html/100k.html {build}/bench-run/html/gzip.html && \
+exec {prefix}/sbin/nginx -p {build}/bench-run -c nginx.conf"""], cpus = "1" }
+ready = { tcp = "127.0.0.1:18080" }
+stop = "QUIT"
+client = { cmd = ["{repos.wrk}/wrk", "-t2", "-c64", "-d10s",
+    "http://127.0.0.1:18080/small.html"], cpus = "2,3" }
+metric = "wrk"

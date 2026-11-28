@@ -1,8 +1,15 @@
-clang = "~/llvm-project-release/build/bin/clang"
-# clang = "~/llvm-project-release-20.x/build/bin/clang"
-# clangxx = "~/llvm-project-release/build/bin/clang++"  # default: ricavato da clang
+clang = "~/llvm-project-release-20.x/build/bin/clang"
 runtime = "~/runtime/build"
-fun_pass = "~/shadow_stack/build/ShadowStack.so"
-targets = "~/targets"
-# interp = "~/runtime/build/ld-shadow.so"   # default: {runtime}/ld-shadow.so
+targets = "~/ss"
 results = "~/results"
+
+# Pass di ciascuna protezione. Una configurazione attiva quelli delle protezioni che prevede:
+# func la protezione delle funzioni, mask il mascheramento delle store, full entrambe.
+#   ir:  plugin LLVM IR, percorsi assoluti (o con ~), caricati con -fpass-plugin
+#   mir: pass MIR compilati dentro LLVM, attivati con -mllvm -<nome> (cl::opt del sorgente)
+[passes.functions]
+mir = ["x86-shadow-stack-pass"]
+
+[passes.stores]
+mir = ["x86-shadow-stack-btr"]
+# ir = ["~/shadow_stack/build/ShadowStack.so"]

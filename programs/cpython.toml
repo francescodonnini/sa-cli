@@ -26,3 +26,12 @@ verify = ["{prefix}/bin/python3"]
 name = "regrtest"
 cmd = ["./python", "-m", "test", "-j{jobs}", "--timeout", "1200"]
 failures = "cpython"
+
+# Come regrtest, ma con le risorse facoltative attive (-u): test lunghi per la CPU (cpu),
+# file grandi (largefile), decimal completo, molti sottoprocessi (subprocess).
+# Escluse quelle che dipendono dall'ambiente della VM: rete, GUI, audio.
+[[test.suite]]
+name = "regrtest-all"
+cmd = ["./python", "-m", "test", "-j{jobs}", "--timeout", "1200",
+    "-u", "all,-network,-urlfetch,-gui,-audio"]
+failures = "cpython"

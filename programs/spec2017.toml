@@ -79,3 +79,14 @@ cmd = ["sh", "-c", "ulimit -s unlimited; cd {src} && . ./shrc && runcpu --config
 env = { BTP_CC = "{cc}", BTP_CXX = "{cxx}", BTP_COPT = "{copt}", BTP_LDOPT = "{ldopt}", BTP_JOBS = "{jobs}", BTP_BENCHMARKS = "500.perlbench_r 502.gcc_r 505.mcf_r 520.omnetpp_r 523.xalancbmk_r 525.x264_r 531.deepsjeng_r 541.leela_r 557.xz_r 508.namd_r 510.parest_r 511.povray_r 519.lbm_r 526.blender_r 538.imagick_r 544.nab_r" }
 cpus = "1"
 metric = "spec"
+
+# input train: un decimo circa del tempo di ref, abbastanza lungo da misurare l'overhead.
+# Per una prova di poche ore; i numeri da riportare restano quelli di refrate.
+[[bench.case]]
+kind = "single"
+name = "trainrate"
+repeat = 3
+cmd = ["sh", "-c", "ulimit -s unlimited; cd {src} && . ./shrc && runcpu --config=btp-{conf} --action=run --nobuild --size=train --iterations=1 --label={conf} --output_root={build} $BTP_BENCHMARKS"]
+env = { BTP_CC = "{cc}", BTP_CXX = "{cxx}", BTP_COPT = "{copt}", BTP_LDOPT = "{ldopt}", BTP_JOBS = "{jobs}", BTP_BENCHMARKS = "500.perlbench_r 502.gcc_r 505.mcf_r 520.omnetpp_r 523.xalancbmk_r 525.x264_r 531.deepsjeng_r 541.leela_r 557.xz_r 508.namd_r 510.parest_r 511.povray_r 519.lbm_r 526.blender_r 538.imagick_r 544.nab_r" }
+cpus = "1"
+metric = "spec"

@@ -10,6 +10,7 @@ mod tee;
 mod test;
 mod toolchain;
 mod verify;
+mod stats;
 
 use crate::build::BuildListParser;
 use crate::common::NonEmptySet;

@@ -36,10 +36,9 @@ pub struct Toolchain {
     /// `clangxx` è il percorso al compilatore C++; se assente viene ricavato da `clang`
     /// (`clang-20` -> `clang++-20`),
     pub clangxx: Option<PathBuf>,
-    /// `fun_pass` è il percorso al `FunctionPass` (LLVM IR) che applica la maschera, per esempio
-    /// `~(1<<47)` se si usa la paginazione a quattro livelli, agli indirizzi di destinazione delle
-    /// scritture.
-    pub fun_pass: PathBuf,
+    /// `passes` sono i pass di ciascuna protezione (funzioni, store), divisi tra plugin IR e
+    /// pass MIR compilati dentro LLVM.
+    pub passes: Protections,
     /// `programs` è il percorso alla cartella contenente i file .toml che specificano come effettuare
     /// la build, test e benchmarking.
     pub programs: PathBuf,
@@ -54,12 +53,31 @@ pub struct Toolchain {
     pub targets: PathBuf,
 }
 
+/// I pass di ogni protezione. Una configurazione attiva quelli delle protezioni che
+/// prevede (`BuildConf::protects_functions`, `BuildConf::protects_stores`).
+#[derive(Debug, Default)]
+pub struct Protections {
+    pub functions: Passes,
+    pub stores: Passes,
+}
+
+/// I pass che realizzano una protezione, divisi per livello.
+#[derive(Debug, Default)]
+pub struct Passes {
+    /// Plugin LLVM IR (percorsi assoluti), caricati con `-fpass-plugin=<percorso>`.
+    pub ir: Vec<PathBuf>,
+    /// Pass MIR compilati dentro LLVM, attivati con `-mllvm -<nome>` (le `cl::opt` booleane
+    /// del sorgente LLVM). Solo il nome, senza il trattino.
+    pub mir: Vec<String>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ToolchainFile {
     pub clang: PathBuf,
     pub clangxx: Option<PathBuf>,
-    pub fun_pass: Option<PathBuf>,
+    #[serde(default)]
+    pub passes: ProtectionsFile,
     pub programs: Option<PathBuf>,
     pub results: Option<PathBuf>,
     pub runtime: Option<PathBuf>,
@@ -67,11 +85,30 @@ struct ToolchainFile {
     pub targets: Option<PathBuf>,
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PassesFile {
+    #[serde(default)]
+    ir: Vec<PathBuf>,
+    #[serde(default)]
+    mir: Vec<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProtectionsFile {
+    #[serde(default)]
+    functions: PassesFile,
+    #[serde(default)]
+    stores: PassesFile,
+}
+
 /// Dove vive su disco una coppia (programma, configurazione), sotto `targets`:
 /// ```text
 /// <targets>/<programma>/src          sorgente (condiviso tra le configurazioni)
 /// <targets>/<programma>/build-<conf> cartella di build (con copy_source, una copia del sorgente)
-/// <targets>/<programma>/btp-<conf>   file di btp: log degli step e statistics.csv
+/// <targets>/<programma>/btp-<conf>   file di btp: log degli step, statistics.csv (plugin IR)
+///                                    e stats/<pass>.csv (statistiche dei pass)
 /// <targets>/<programma>/<conf>       installazione (prefix)
 /// ```
 /// I file di btp stanno fuori da `build` perché, con copy_source, `build` è un albero di
@@ -107,13 +144,14 @@ impl Toolchain {
         Layout::new(&self.targets, &program.name, conf, source)
     }
 
-    /// Legge il file .toml in `path`. Per quanto riguarda `fun_pass`, `programs`, `results`,
-    /// `runtime` e `targets` se non sono presenti valori nel file .toml indicato, allora vengono
-    /// assegnati a valori di default.
-    /// `fun_pass` <- ~/shadow_stack/build/ShadowStack.so
+    /// Legge il file .toml in `path`. Per quanto riguarda `programs`, `results`, `runtime`,
+    /// `interp` e `targets` se non sono presenti valori nel file .toml indicato, allora vengono
+    /// assegnati a valori di default. `passes` è vuoto se assente: nessuna configurazione
+    /// applica pass.
     /// `programs` <- {project root}/programs
     /// `results` <- ~/results
-    /// `runtime` <- ~/runtime
+    /// `runtime` <- ~/runtime/build
+    /// `interp` <- {runtime}/ld-shadow.so
     /// `targets` <- ~/targets
     /// Per quanto riguarda `clang` il valore deve essere obbligatoriamente specificato nel file
     /// .toml.
@@ -145,20 +183,21 @@ impl Toolchain {
         let runtime = r
             .or_home(file.runtime, "runtime/build")
             .context("runtime")?;
+        // finisce in PT_INTERP: il kernel lo apre così com'è, quindi deve essere assoluto
         let interp = match file.interp {
             Some(p) => r.path(&p).context("interp")?,
             None => runtime.join("ld-shadow.so"),
         };
-        // PT_INTERP deve essere assoluto: il kernel risolverebbe un percorso relativo
-        // rispetto alla cartella corrente di chi lancia il programma
-        let interp = std::path::absolute(&interp)
-            .with_context(|| format!("interp: cannot make {} absolute", interp.display()))?;
+        if !interp.is_absolute() {
+            bail!("interp: {} must be an absolute path", interp.display());
+        }
         Ok(Self {
             clang,
             clangxx,
-            fun_pass: r
-                .or_home(file.fun_pass, "shadow_stack/build/ShadowStack.so")
-                .context("fun_pass")?,
+            passes: Protections {
+                functions: r.passes(file.passes.functions).context("passes.functions")?,
+                stores: r.passes(file.passes.stores).context("passes.stores")?,
+            },
             programs: match file.programs {
                 Some(p) => r.path(&p).context("programs")?,
                 None => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/programs")),
@@ -189,15 +228,29 @@ impl Toolchain {
     }
 
     pub(crate) fn compile_flags(&self, conf: BuildConf) -> Vec<String> {
-        let mut v = Vec::new();
-        if conf.needs_ir_plugin() {
-            v.push(format!("-fpass-plugin={}", self.fun_pass.display()));
-        }
-        for opt in conf.backend_options() {
-            v.push("-mllvm".into());
-            v.push(opt.into());
+        // statistiche dei pass in <oggetto>.stats, in tutte le configurazioni (vanilla fa da
+        // riferimento per quelle di LLVM, es. regalloc); non cambia il codice generato
+        let mut v = vec!["-save-stats=obj".to_string()];
+        for p in self.active_passes(conf) {
+            for ir in &p.ir {
+                v.push(format!("-fpass-plugin={}", ir.display()));
+            }
+            for mir in &p.mir {
+                v.push("-mllvm".into());
+                v.push(format!("-{mir}"));
+            }
         }
         v
+    }
+
+    /// I pass attivi in `conf`: quelli delle protezioni che la configurazione prevede.
+    pub(crate) fn active_passes(&self, conf: BuildConf) -> impl Iterator<Item = &Passes> {
+        [
+            (conf.protects_functions(), &self.passes.functions),
+            (conf.protects_stores(), &self.passes.stores),
+        ]
+            .into_iter()
+            .filter_map(|(on, p)| on.then_some(p))
     }
 
     pub(crate) fn link_flags(&self, conf: BuildConf) -> Vec<String> {
@@ -247,6 +300,25 @@ impl Resolver<'_> {
         }
     }
 
+    /// I pass di una protezione: i plugin IR devono avere un percorso assoluto (o con ~), i
+    /// pass MIR un nome semplice, senza trattino iniziale né spazi.
+    fn passes(&self, f: PassesFile) -> Result<Passes> {
+        let mut ir = Vec::new();
+        for p in f.ir {
+            let abs = self.path(&p)?;
+            if !p.starts_with("~") && !p.is_absolute() {
+                bail!("ir: {} must be absolute or start with ~", p.display());
+            }
+            ir.push(abs);
+        }
+        for m in &f.mir {
+            if m.is_empty() || m.starts_with('-') || m.contains(char::is_whitespace) {
+                bail!("mir: \"{m}\" must be a bare option name (e.g. x86-shadow-stack-pass)");
+            }
+        }
+        Ok(Passes { ir, mir: f.mir })
+    }
+
     /// Il valore del file, se presente; altrimenti $HOME/`default`.
     fn or_home(&self, from_file: Option<PathBuf>, default: &str) -> Result<PathBuf> {
         match from_file {
@@ -263,5 +335,60 @@ mod tests {
     #[test]
     fn template_valid() {
         toml::from_str::<ToolchainFile>(TEMPLATE).unwrap();
+    }
+
+    fn load_str(text: &str) -> Result<Toolchain> {
+        let dir = env::temp_dir().join(format!("btp-tc-{}-{}", std::process::id(), text.len()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("toolchain.toml");
+        fs::write(&path, text).unwrap();
+        let tc = Toolchain::load(&path);
+        fs::remove_dir_all(&dir).unwrap();
+        tc
+    }
+
+    #[test]
+    fn passes_per_protection() {
+        let tc = load_str(
+            r#"
+clang = "/usr/bin/clang"
+runtime = "/opt/rt"
+[passes.functions]
+mir = ["x86-shadow-stack-pass"]
+[passes.stores]
+mir = ["x86-shadow-stack-btr"]
+ir = ["/opt/ss/ShadowStack.so"]
+"#,
+        )
+            .unwrap();
+        assert_eq!(tc.interp, Path::new("/opt/rt/ld-shadow.so"));
+        let stats = ["-save-stats=obj"];
+        assert_eq!(tc.compile_flags(BuildConf::Vanilla), stats);
+        assert_eq!(tc.compile_flags(BuildConf::RuntimeOnly), stats);
+        assert_eq!(
+            tc.compile_flags(BuildConf::FunctionProtection),
+            ["-save-stats=obj", "-mllvm", "-x86-shadow-stack-pass"]
+        );
+        assert_eq!(
+            tc.compile_flags(BuildConf::Full),
+            [
+                "-save-stats=obj",
+                "-mllvm",
+                "-x86-shadow-stack-pass",
+                "-fpass-plugin=/opt/ss/ShadowStack.so",
+                "-mllvm",
+                "-x86-shadow-stack-btr"
+            ]
+        );
+        assert!(tc.link_flags(BuildConf::RuntimeOnly)
+            .contains(&"-Wl,--dynamic-linker=/opt/rt/ld-shadow.so".to_string()));
+    }
+
+    #[test]
+    fn passes_rejected() {
+        let relative = "clang = \"/usr/bin/clang\"\n[passes.stores]\nir = [\"build/x.so\"]\n";
+        assert!(load_str(relative).is_err());
+        let dashed = "clang = \"/usr/bin/clang\"\n[passes.functions]\nmir = [\"-x86-shadow-stack-pass\"]\n";
+        assert!(load_str(dashed).is_err());
     }
 }

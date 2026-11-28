@@ -5,7 +5,7 @@ use crate::conf::BuildConf;
 use crate::program::{Program, Source};
 use crate::report::IrReport;
 use crate::toolchain::Toolchain;
-use crate::{RunMode, doctor, verify};
+use crate::{RunMode, doctor, stats, verify};
 use anyhow::{Context, Error, Result, bail};
 use clap::builder::{PossibleValue, TypedValueParser};
 use clap::error::ErrorKind;
@@ -39,7 +39,8 @@ pub fn run(
         let dirs = tc.layout(&prog, conf);
         let vars = vars(tc, &prog, conf, &dirs, jobs);
         let mut commands = build_steps(&prog, &vars, &dirs.build)?;
-        if conf.needs_ir_plugin() {
+        // il report dei plugin IR (statistics.csv), solo se la configurazione ne carica
+        if tc.active_passes(conf).any(|p| !p.ir.is_empty()) {
             commands.iter_mut().for_each(|c| {
                 c.env("SS_REPORT_DEST", &dirs.report);
             });
@@ -74,6 +75,14 @@ pub fn run(
         }
         if let Some(r) = IrReport::read(&dirs.report)? {
             println!("  {}", r.summary());
+        }
+        // statistiche dei pass (-save-stats=obj): un file per pass in btp-<conf>/stats.
+        // Non servono pulizie: prepare ha appena ricreato la cartella di build.
+        let passes = stats::collect(&dirs.build, &dirs.meta.join("stats"))?;
+        if passes.is_empty() {
+            println!("  no pass statistics (LLVM built without LLVM_FORCE_ENABLE_STATS?)");
+        } else {
+            println!("  statistics: {}", passes.join(", "));
         }
         println!(
             "== {} {conf}: ready in {}",

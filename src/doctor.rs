@@ -7,7 +7,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::FileTypeExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -112,18 +112,30 @@ pub fn checks(tc: &Toolchain, builds: &NonEmptySet<BuildConf>, _quick: bool) -> 
         }
         None => report.skip("clang++", "not configured and not found next to clang"),
     }
-    let mut options: Vec<&str> = builds.iter().flat_map(|c| c.backend_options()).collect();
-    options.sort();
-    options.dedup();
-    for opt in options {
-        let name = format!("clang accepts {opt}");
-        if clang.is_some() {
-            report.check(&name, accepts_backend_option(&tc.clang, opt), |_| {
-                String::new()
-            });
-        } else {
-            report.skip(&name, "clang not available");
+    // i pass delle protezioni usate dalle configurazioni richieste, senza ripetizioni
+    let mut mir: Vec<&str> = Vec::new();
+    let mut ir: Vec<&Path> = Vec::new();
+    for conf in builds.iter().copied() {
+        for p in tc.active_passes(conf) {
+            mir.extend(p.mir.iter().map(String::as_str));
+            ir.extend(p.ir.iter().map(PathBuf::as_path));
         }
+    }
+    mir.sort();
+    mir.dedup();
+    ir.sort();
+    ir.dedup();
+    for name in mir {
+        let label = format!("MIR pass {name}");
+        if clang.is_some() {
+            let opt = format!("-{name}");
+            report.check(&label, accepts_backend_option(&tc.clang, &opt), |_| String::new());
+        } else {
+            report.skip(&label, "clang not available");
+        }
+    }
+    for p in ir {
+        report.check("IR pass", regular_file(p), |_| p.display().to_string());
     }
     if builds
         .iter()
@@ -146,11 +158,6 @@ pub fn checks(tc: &Toolchain, builds: &NonEmptySet<BuildConf>, _quick: bool) -> 
         });
         report.check("runtime: interpreter", interpreter(&tc.interp), |_| {
             tc.interp.display().to_string()
-        });
-    }
-    if builds.iter().any(|c| c.needs_ir_plugin()) {
-        report.check("IR pass plugin", regular_file(&tc.fun_pass), |_| {
-            tc.fun_pass.display().to_string()
         });
     }
     report
