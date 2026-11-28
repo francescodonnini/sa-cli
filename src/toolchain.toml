@@ -8,8 +8,8 @@ results = "~/results"
 #   ir:  plugin LLVM IR, percorsi assoluti (o con ~), caricati con -fpass-plugin
 #   mir: pass MIR compilati dentro LLVM, attivati con -mllvm -<nome> (cl::opt del sorgente)
 [passes.functions]
-mir = ["x86-shadow-stack-pass"]
+mir = ["x86-shadow-stack-func-pass"]
 
 [passes.stores]
-mir = ["x86-shadow-stack-btr"]
+mir = ["x86-shadow-stack-mask-pass"]
 # ir = ["~/shadow_stack/build/ShadowStack.so"]
