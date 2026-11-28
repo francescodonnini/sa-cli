@@ -32,10 +32,10 @@ impl BuildConf {
     pub fn backend_options(self) -> Vec<&'static str> {
         let mut v = Vec::new();
         if self.protects_stores() {
-            v.push("-x86-shadow-stack-btr");
+            v.push("-x86-shadow-stack-mask-pass");
         }
         if self.protects_functions() {
-            v.push("-x86-shadow-stack-pass");
+            v.push("-x86-shadow-stack-func-pass");
         }
         v
     }
