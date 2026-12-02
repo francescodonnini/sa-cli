@@ -13,8 +13,8 @@ path = "~/spec2017"
 steps = [
     # un config per configurazione: runcpu vi aggiunge le impronte della build (__HASH__),
     # che il test con --nobuild controlla; un file condiviso le perderebbe a ogni build
-    ["cp", "{assets}/btp.cfg", "{src}/config/btp-{conf}.cfg"],
-    ["sh", "-c", "cd {src} && . ./shrc && runcpu --config=btp-{conf} --action=build --rebuild --label={conf} --output_root={build} $BTP_BENCHMARKS"],
+    ["cp", "{assets}/btp.cfg", "{src}/config/btp-{conf_id}.cfg"],
+    ["sh", "-c", "cd {src} && . ./shrc && runcpu --config=btp-{conf_id} --action=build --rebuild --label={conf_id} --output_root={build} $BTP_BENCHMARKS"],
 ]
 env = { BTP_CC = "{cc}", BTP_CXX = "{cxx}", BTP_COPT = "{copt}", BTP_LDOPT = "{ldopt}", BTP_JOBS = "{jobs}", BTP_BENCHMARKS = "500.perlbench_r 502.gcc_r 505.mcf_r 520.omnetpp_r 523.xalancbmk_r 525.x264_r 531.deepsjeng_r 541.leela_r 557.xz_r 508.namd_r 510.parest_r 511.povray_r 519.lbm_r 526.blender_r 538.imagick_r 544.nab_r" }
 # Un binario per benchmark, in output_root (la build): <nome>_base.<label>. Gli strumenti
@@ -23,22 +23,22 @@ env = { BTP_CC = "{cc}", BTP_CXX = "{cxx}", BTP_COPT = "{copt}", BTP_LDOPT = "{l
 # Soglie basse solo per i benchmark con pochissime funzioni: da rivedere dopo la build
 # di func (conteggio dei riferimenti a __ss_shadow_offset con objdump).
 verify = [
-    "benchspec/CPU/500.perlbench_r/exe/perlbench_r_base.{conf}",
-    "benchspec/CPU/502.gcc_r/exe/cpugcc_r_base.{conf}",
-    { path = "benchspec/CPU/505.mcf_r/exe/mcf_r_base.{conf}", min_refs = 10 },
-    "benchspec/CPU/520.omnetpp_r/exe/omnetpp_r_base.{conf}",
-    "benchspec/CPU/523.xalancbmk_r/exe/cpuxalan_r_base.{conf}",
-    "benchspec/CPU/525.x264_r/exe/x264_r_base.{conf}",
-    "benchspec/CPU/531.deepsjeng_r/exe/deepsjeng_r_base.{conf}",
-    "benchspec/CPU/541.leela_r/exe/leela_r_base.{conf}",
-    "benchspec/CPU/557.xz_r/exe/xz_r_base.{conf}",
-    "benchspec/CPU/508.namd_r/exe/namd_r_base.{conf}",
-    "benchspec/CPU/510.parest_r/exe/parest_r_base.{conf}",
-    "benchspec/CPU/511.povray_r/exe/povray_r_base.{conf}",
-    { path = "benchspec/CPU/519.lbm_r/exe/lbm_r_base.{conf}", min_refs = 5 },
-    "benchspec/CPU/526.blender_r/exe/blender_r_base.{conf}",
-    "benchspec/CPU/538.imagick_r/exe/imagick_r_base.{conf}",
-    "benchspec/CPU/544.nab_r/exe/nab_r_base.{conf}",
+    "benchspec/CPU/500.perlbench_r/exe/perlbench_r_base.{conf_id}",
+    "benchspec/CPU/502.gcc_r/exe/cpugcc_r_base.{conf_id}",
+    { path = "benchspec/CPU/505.mcf_r/exe/mcf_r_base.{conf_id}", min_refs = 10 },
+    "benchspec/CPU/520.omnetpp_r/exe/omnetpp_r_base.{conf_id}",
+    "benchspec/CPU/523.xalancbmk_r/exe/cpuxalan_r_base.{conf_id}",
+    "benchspec/CPU/525.x264_r/exe/x264_r_base.{conf_id}",
+    "benchspec/CPU/531.deepsjeng_r/exe/deepsjeng_r_base.{conf_id}",
+    "benchspec/CPU/541.leela_r/exe/leela_r_base.{conf_id}",
+    "benchspec/CPU/557.xz_r/exe/xz_r_base.{conf_id}",
+    "benchspec/CPU/508.namd_r/exe/namd_r_base.{conf_id}",
+    "benchspec/CPU/510.parest_r/exe/parest_r_base.{conf_id}",
+    "benchspec/CPU/511.povray_r/exe/povray_r_base.{conf_id}",
+    { path = "benchspec/CPU/519.lbm_r/exe/lbm_r_base.{conf_id}", min_refs = 5 },
+    "benchspec/CPU/526.blender_r/exe/blender_r_base.{conf_id}",
+    "benchspec/CPU/538.imagick_r/exe/imagick_r_base.{conf_id}",
+    "benchspec/CPU/544.nab_r/exe/nab_r_base.{conf_id}",
 ]
 
 [test]
@@ -46,7 +46,7 @@ verify = [
 # binari della build; l'ambiente deve essere identico, altrimenti runcpu non li riconosce.
 [[test.suite]]
 name = "test-size"
-cmd = ["sh", "-c", "ulimit -s unlimited; cd {src} && . ./shrc && runcpu --config=btp-{conf} --action=run --nobuild --size=test --iterations=1 --label={conf} --output_root={build} $BTP_BENCHMARKS"]
+cmd = ["sh", "-c", "ulimit -s unlimited; cd {src} && . ./shrc && runcpu --config=btp-{conf_id} --action=run --nobuild --size=test --iterations=1 --label={conf_id} --output_root={build} $BTP_BENCHMARKS"]
 env = { BTP_CC = "{cc}", BTP_CXX = "{cxx}", BTP_COPT = "{copt}", BTP_LDOPT = "{ldopt}", BTP_JOBS = "{jobs}", BTP_BENCHMARKS = "500.perlbench_r 502.gcc_r 505.mcf_r 520.omnetpp_r 523.xalancbmk_r 525.x264_r 531.deepsjeng_r 541.leela_r 557.xz_r 508.namd_r 510.parest_r 511.povray_r 519.lbm_r 526.blender_r 538.imagick_r 544.nab_r" }
 failures = "spec"
 
@@ -64,7 +64,7 @@ warmup = 0
 [[bench.case]]
 kind = "single"
 name = "refrate"
-cmd = ["sh", "-c", "ulimit -s unlimited; cd {src} && . ./shrc && runcpu --config=btp-{conf} --action=run --nobuild --size=ref --iterations=1 --label={conf} --output_root={build} $BTP_BENCHMARKS"]
+cmd = ["sh", "-c", "ulimit -s unlimited; cd {src} && . ./shrc && runcpu --config=btp-{conf_id} --action=run --nobuild --size=ref --iterations=1 --label={conf_id} --output_root={build} $BTP_BENCHMARKS"]
 env = { BTP_CC = "{cc}", BTP_CXX = "{cxx}", BTP_COPT = "{copt}", BTP_LDOPT = "{ldopt}", BTP_JOBS = "{jobs}", BTP_BENCHMARKS = "500.perlbench_r 502.gcc_r 505.mcf_r 520.omnetpp_r 523.xalancbmk_r 525.x264_r 531.deepsjeng_r 541.leela_r 557.xz_r 508.namd_r 510.parest_r 511.povray_r 519.lbm_r 526.blender_r 538.imagick_r 544.nab_r" }
 cpus = "1"
 metric = "spec"
@@ -75,7 +75,7 @@ metric = "spec"
 kind = "single"
 name = "smoke"
 repeat = 1
-cmd = ["sh", "-c", "ulimit -s unlimited; cd {src} && . ./shrc && runcpu --config=btp-{conf} --action=run --nobuild --size=test --iterations=1 --label={conf} --output_root={build} $BTP_BENCHMARKS"]
+cmd = ["sh", "-c", "ulimit -s unlimited; cd {src} && . ./shrc && runcpu --config=btp-{conf_id} --action=run --nobuild --size=test --iterations=1 --label={conf_id} --output_root={build} $BTP_BENCHMARKS"]
 env = { BTP_CC = "{cc}", BTP_CXX = "{cxx}", BTP_COPT = "{copt}", BTP_LDOPT = "{ldopt}", BTP_JOBS = "{jobs}", BTP_BENCHMARKS = "500.perlbench_r 502.gcc_r 505.mcf_r 520.omnetpp_r 523.xalancbmk_r 525.x264_r 531.deepsjeng_r 541.leela_r 557.xz_r 508.namd_r 510.parest_r 511.povray_r 519.lbm_r 526.blender_r 538.imagick_r 544.nab_r" }
 cpus = "1"
 metric = "spec"
@@ -86,7 +86,7 @@ metric = "spec"
 kind = "single"
 name = "trainrate"
 repeat = 3
-cmd = ["sh", "-c", "ulimit -s unlimited; cd {src} && . ./shrc && runcpu --config=btp-{conf} --action=run --nobuild --size=train --iterations=1 --label={conf} --output_root={build} $BTP_BENCHMARKS"]
+cmd = ["sh", "-c", "ulimit -s unlimited; cd {src} && . ./shrc && runcpu --config=btp-{conf_id} --action=run --nobuild --size=train --iterations=1 --label={conf_id} --output_root={build} $BTP_BENCHMARKS"]
 env = { BTP_CC = "{cc}", BTP_CXX = "{cxx}", BTP_COPT = "{copt}", BTP_LDOPT = "{ldopt}", BTP_JOBS = "{jobs}", BTP_BENCHMARKS = "500.perlbench_r 502.gcc_r 505.mcf_r 520.omnetpp_r 523.xalancbmk_r 525.x264_r 531.deepsjeng_r 541.leela_r 557.xz_r 508.namd_r 510.parest_r 511.povray_r 519.lbm_r 526.blender_r 538.imagick_r 544.nab_r" }
 cpus = "1"
 metric = "spec"
