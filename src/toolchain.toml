@@ -12,4 +12,5 @@ mir = ["x86-shadow-stack-func-pass"]
 
 [passes.stores]
 mir = ["x86-shadow-stack-mask-pass"]
+opts = { ripme = "x86-shadow-stack-mask-ripme" }
 # ir = ["~/shadow_stack/build/ShadowStack.so"]

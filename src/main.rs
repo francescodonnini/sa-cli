@@ -6,11 +6,11 @@ mod doctor;
 mod parsers;
 mod program;
 mod report;
+mod stats;
 mod tee;
 mod test;
 mod toolchain;
 mod verify;
-mod stats;
 
 use crate::build::BuildListParser;
 use crate::common::NonEmptySet;

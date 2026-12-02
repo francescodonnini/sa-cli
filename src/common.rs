@@ -249,7 +249,9 @@ pub(crate) fn vars(
 ) -> Vars {
     let mut v = Vars::from([
         ("cc".into(), tc.clang.display().to_string()),
-        ("conf".into(), conf.name().to_string()),
+        ("conf".into(), conf.name()),
+        // come conf, con . al posto di + (es. per le label di runcpu)
+        ("conf_id".into(), conf.id()),
         (
             "assets".into(),
             tc.programs.join(&program.name).display().to_string(),

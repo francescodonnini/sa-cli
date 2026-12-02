@@ -79,6 +79,7 @@ impl Report {
 }
 
 pub fn run(tc: &Toolchain, builds: &NonEmptySet<BuildConf>, quick: bool) -> Result<()> {
+    tc.check(builds)?;
     let report = checks(tc, builds, quick);
     report.print(false);
     if report.failed() {
@@ -112,12 +113,15 @@ pub fn checks(tc: &Toolchain, builds: &NonEmptySet<BuildConf>, _quick: bool) -> 
         }
         None => report.skip("clang++", "not configured and not found next to clang"),
     }
-    // i pass delle protezioni usate dalle configurazioni richieste, senza ripetizioni
+    // i pass delle protezioni usate dalle configurazioni richieste, senza ripetizioni; le
+    // opzioni delle ottimizzazioni si controllano sempre, perché btp le passa sempre (=false
+    // nelle configurazioni che non le nominano)
     let mut mir: Vec<&str> = Vec::new();
     let mut ir: Vec<&Path> = Vec::new();
     for conf in builds.iter().copied() {
         for p in tc.active_passes(conf) {
             mir.extend(p.mir.iter().map(String::as_str));
+            mir.extend(p.opts.values().map(String::as_str));
             ir.extend(p.ir.iter().map(PathBuf::as_path));
         }
     }
@@ -129,7 +133,9 @@ pub fn checks(tc: &Toolchain, builds: &NonEmptySet<BuildConf>, _quick: bool) -> 
         let label = format!("MIR pass {name}");
         if clang.is_some() {
             let opt = format!("-{name}");
-            report.check(&label, accepts_backend_option(&tc.clang, &opt), |_| String::new());
+            report.check(&label, accepts_backend_option(&tc.clang, &opt), |_| {
+                String::new()
+            });
         } else {
             report.skip(&label, "clang not available");
         }

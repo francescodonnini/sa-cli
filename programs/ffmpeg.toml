@@ -1,0 +1,62 @@
+# Senza assembly (--disable-x86asm, --disable-inline-asm): il SIMD scritto a mano non
+# passerebbe dal pass. Restano le versioni in C, vettorizzate da clang: le store vettoriali
+# (xmm/ymm) sono nel codice strumentato. -march=x86-64-v3 (AVX2) in tutte le configurazioni,
+# vanilla compresa, perché il confronto riguardi lo stesso codice.
+# --disable-autodetect: niente librerie di sistema trovate da configure (xcb, vaapi, sdl...).
+# configure compila ed esegue programmi di prova con --extra-ldflags: girano con il runtime.
+[source]
+git = "https://github.com/FFmpeg/FFmpeg"
+ref = "n7.1"
+
+[build]
+copy_source = true
+steps = [
+    ["./configure", "--prefix={prefix}", "--cc={cc}",
+        "--extra-cflags=-march=x86-64-v3 {copt}", "--extra-ldflags={ldopt}",
+        "--disable-x86asm", "--disable-inline-asm", "--disable-autodetect",
+        "--disable-doc", "--disable-shared", "--enable-static"],
+    ["make", "-j{jobs}"],
+]
+# ffmpeg_g: la versione con i simboli (ffmpeg è la stessa, strippata), utile a verify e perf
+install = { "ffmpeg_g" = "ffmpeg" }
+verify = ["ffmpeg_g"]
+
+[test]
+# FATE senza campioni (SAMPLES non impostata): solo i test che non richiedono file esterni.
+# -k: continua dopo un fallimento, per avere tutti i test che falliscono.
+[[test.suite]]
+name = "fate"
+cmd = ["make", "-k", "-j{jobs}", "fate"]
+
+# ---- benchmark --------------------------------------------------------------------------
+# Input generati da lavfi (testsrc2, sine): niente file da scaricare. Un thread su una CPU,
+# uscita scartata (-f null). Le scritture vettoriali stanno nei cicli di filtri e encoder.
+[bench]
+repeat = 5
+warmup = 1
+
+# ridimensionamento 1080p -> 2160p (swscale): righe di pixel scritte in cicli vettorizzati
+[[bench.case]]
+kind = "single"
+name = "scale"
+cmd = ["{prefix}/ffmpeg", "-nostdin", "-hide_banner", "-threads", "1", "-filter_threads", "1",
+    "-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30:d=10",
+    "-vf", "scale=3840:2160:flags=bicubic", "-f", "null", "-"]
+cpus = "1"
+
+# encoder senza perdita FFV1: contesti e buffer aggiornati per ogni pixel
+[[bench.case]]
+kind = "single"
+name = "ffv1"
+cmd = ["{prefix}/ffmpeg", "-nostdin", "-hide_banner", "-threads", "1",
+    "-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30:d=10", "-c:v", "ffv1", "-f", "null", "-"]
+cpus = "1"
+
+# encoder MPEG-4: DCT, quantizzazione, stima del movimento
+[[bench.case]]
+kind = "single"
+name = "mpeg4"
+cmd = ["{prefix}/ffmpeg", "-nostdin", "-hide_banner", "-threads", "1",
+    "-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30:d=10", "-c:v", "mpeg4", "-q:v", "3",
+    "-f", "null", "-"]
+cpus = "1"

@@ -24,6 +24,7 @@ pub fn run(
     jobs: usize,
     mode: RunMode,
 ) -> Result<()> {
+    tc.check(builds)?;
     if mode != RunMode::DryRun {
         doctor::require(tc, builds)?;
     }
@@ -213,9 +214,8 @@ impl TypedValueParser for BuildListParser {
     }
 
     fn possible_values(&self) -> Option<Box<dyn Iterator<Item = PossibleValue> + '_>> {
-        let confs = BuildConf::ALL
-            .iter()
-            .filter_map(clap::ValueEnum::to_possible_value);
+        // le configurazioni di base; con le ottimizzazioni: <base>+<nome>[+<nome>...]
+        let confs = crate::conf::possible_values();
         let all = PossibleValue::new("all").help("every configuration");
         Some(Box::new(confs.chain(std::iter::once(all))))
     }

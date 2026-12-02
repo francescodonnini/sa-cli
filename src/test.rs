@@ -28,6 +28,7 @@ pub fn run(
     builds.into_iter().for_each(|b| {
         aug.push(*b);
     });
+    tc.check(&aug)?;
     if mode != RunMode::DryRun {
         doctor::require(tc, &aug)?;
     }

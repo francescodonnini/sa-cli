@@ -48,6 +48,7 @@ pub fn run(
     // vanilla è il riferimento dell'overhead: c'è sempre, ed è la prima
     let mut aug = NonEmptySet::single(BuildConf::Vanilla);
     builds.iter().for_each(|b| aug.push(*b));
+    tc.check(&aug)?;
     if mode != RunMode::DryRun {
         doctor::require(tc, &aug)?;
     }
@@ -501,7 +502,7 @@ fn summary(
                 _ => String::new(),
             };
             println!(
-                "     {:<8} {m:>14.3}  (n={}, {min:.3}..{max:.3})  {shown}",
+                "     {:<12} {m:>14.3}  (n={}, {min:.3}..{max:.3})  {shown}",
                 conf.name(),
                 values.len()
             );

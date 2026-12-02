@@ -570,7 +570,9 @@ fn is_test_file(name: &str) -> bool {
 /// intero ("t/x.t .. skipped: ...") non esegue test e non conta.
 fn prove_tests(l: &str) -> Option<usize> {
     let rest = l.strip_prefix("Files=")?;
-    let tests = rest.split(',').find_map(|f| f.trim().strip_prefix("Tests="))?;
+    let tests = rest
+        .split(',')
+        .find_map(|f| f.trim().strip_prefix("Tests="))?;
     tests.trim().parse().ok()
 }
 
@@ -598,8 +600,7 @@ fn prove_failed(l: &str) -> Option<(String, usize)> {
     // se il formato non si legge, meglio un falso positivo che un fallimento perso
     let wstat = num_after(rest, "Wstat:").unwrap_or(1);
     let failed = num_after(rest, "Failed:").unwrap_or(0) as usize;
-    (wstat != 0 || failed != 0)
-        .then(|| (name.trim_start_matches("./").to_string(), failed.max(1)))
+    (wstat != 0 || failed != 0).then(|| (name.trim_start_matches("./").to_string(), failed.max(1)))
 }
 
 /// Rimuove le sequenze di escape ANSI (colori, stili): ESC '[' parametri lettera-finale.
@@ -919,7 +920,11 @@ fn duckdb(log: &str) -> Result<Vec<Sample>> {
         .map(|(name, mut v)| {
             v.sort_by(f64::total_cmp);
             let n = v.len();
-            let median = if n % 2 == 1 { v[n / 2] } else { (v[n / 2 - 1] + v[n / 2]) / 2.0 };
+            let median = if n % 2 == 1 {
+                v[n / 2]
+            } else {
+                (v[n / 2 - 1] + v[n / 2]) / 2.0
+            };
             Sample::new(name, median * 1000.0, "ms", Better::Lower)
         })
         .collect())
@@ -1174,7 +1179,10 @@ Result: FAILURE
         );
         // un file in crash senza risultati di unittest: almeno un fallito per file
         let crash = log.replace("failures=3 ", "");
-        assert_eq!(FailureParser::Cpython.parse(&crash).counts.unwrap().failed, 2);
+        assert_eq!(
+            FailureParser::Cpython.parse(&crash).counts.unwrap().failed,
+            2
+        );
     }
 
     #[test]
@@ -1223,7 +1231,13 @@ benchmark/tpch/sf1/q02.benchmark\t2\t0.040000\n";
         assert_eq!(s[0].metric, "tpch/sf1/q01");
         assert!((s[0].value - 110.0).abs() < 1e-9);
         assert!((s[1].value - 35.0).abs() < 1e-9);
-        let bad = log.to_string() + "benchmark/tpch/sf1/q03.benchmark\t1\tINCORRECT\nINCORRECT RESULT: ...\n";
-        assert!(duckdb(&bad).unwrap_err().to_string().contains("tpch/sf1/q03 (INCORRECT)"));
+        let bad = log.to_string()
+            + "benchmark/tpch/sf1/q03.benchmark\t1\tINCORRECT\nINCORRECT RESULT: ...\n";
+        assert!(
+            duckdb(&bad)
+                .unwrap_err()
+                .to_string()
+                .contains("tpch/sf1/q03 (INCORRECT)")
+        );
     }
 }

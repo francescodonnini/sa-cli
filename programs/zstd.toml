@@ -33,3 +33,15 @@ cmd = ["{build}/tests/zstreamtest", "-s1234", "-i1000"]
 [[test.suite]]
 name = "zstreamtest-newapi"
 cmd = ["{build}/tests/zstreamtest", "--newapi", "-t1", "-s1234", "-i1000"]
+
+# ---- benchmark --------------------------------------------------------------------------
+# Come xz: compressione di Silesia con un thread, uscita scartata. -19 usa btultra2.
+[bench]
+repeat = 5
+warmup = 1
+
+[[bench.case]]
+kind = "single"
+name = "compress-19"
+cmd = ["sh", "-c", "exec {prefix}/zstd -T1 -19 -c {assets}/silesia.tar > /dev/null"]
+cpus = "1"

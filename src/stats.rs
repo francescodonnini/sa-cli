@@ -77,8 +77,8 @@ pub(crate) fn collect(build: &Path, out: &Path) -> Result<Vec<String>> {
     fs::create_dir_all(out).with_context(|| format!("cannot create {}", out.display()))?;
     for (pass, stats) in &by_pass {
         let path = out.join(format!("{pass}.csv"));
-        let mut w = fs::File::create(&path)
-            .with_context(|| format!("cannot create {}", path.display()))?;
+        let mut w =
+            fs::File::create(&path).with_context(|| format!("cannot create {}", path.display()))?;
         writeln!(w, "unit,statistic,value")?;
         for (name, rows) in stats {
             for (unit, v) in rows {
@@ -103,7 +103,11 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("src")).unwrap();
         fs::write(dir.join("a.stats"), r#"{ "ss-mask.NumStores": 10, "ss-mask.NumRspWrites": 2, "regalloc.NumSpills": 4, "isel.NumFastIselFailures": 1 }"#).unwrap();
-        fs::write(dir.join("src/b.stats"), r#"{ "ss-mask.NumStores": 5, "ss-func.NumProtected": 3 }"#).unwrap();
+        fs::write(
+            dir.join("src/b.stats"),
+            r#"{ "ss-mask.NumStores": 5, "ss-func.NumProtected": 3 }"#,
+        )
+        .unwrap();
         let out = dir.join("out");
         let passes = collect(&dir, &out).unwrap();
         assert_eq!(passes, ["regalloc", "ss-func", "ss-mask"]);

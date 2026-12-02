@@ -1,7 +1,9 @@
+use crate::common::NonEmptySet;
 use crate::conf::BuildConf;
 use crate::program::{Program, Source};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
@@ -69,6 +71,11 @@ pub struct Passes {
     /// Pass MIR compilati dentro LLVM, attivati con `-mllvm -<nome>` (le `cl::opt` booleane
     /// del sorgente LLVM). Solo il nome, senza il trattino.
     pub mir: Vec<String>,
+    /// Ottimizzazioni dei pass: nome usato nelle configurazioni (`full+ripme`) -> `cl::opt`
+    /// booleana di LLVM. Ognuna viene sempre passata in modo esplicito, `=true` se la
+    /// configurazione la nomina e `=false` altrimenti: il risultato non dipende dal default
+    /// scritto nel sorgente LLVM.
+    pub opts: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -92,6 +99,8 @@ struct PassesFile {
     ir: Vec<PathBuf>,
     #[serde(default)]
     mir: Vec<String>,
+    #[serde(default)]
+    opts: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -111,6 +120,8 @@ struct ProtectionsFile {
 ///                                    e stats/<pass>.csv (statistiche dei pass)
 /// <targets>/<programma>/<conf>       installazione (prefix)
 /// ```
+/// `<conf>` è il nome completo della configurazione, ottimizzazioni comprese
+/// (`build-full+ripme`): ogni variante ha le sue cartelle.
 /// I file di btp stanno fuori da `build` perché, con copy_source, `build` è un albero di
 /// sorgenti che alcuni test ispezionano (es. t/whitespace.t di memcached).
 pub(crate) struct Layout {
@@ -195,7 +206,9 @@ impl Toolchain {
             clang,
             clangxx,
             passes: Protections {
-                functions: r.passes(file.passes.functions).context("passes.functions")?,
+                functions: r
+                    .passes(file.passes.functions)
+                    .context("passes.functions")?,
                 stores: r.passes(file.passes.stores).context("passes.stores")?,
             },
             programs: match file.programs {
@@ -239,8 +252,36 @@ impl Toolchain {
                 v.push("-mllvm".into());
                 v.push(format!("-{mir}"));
             }
+            for (name, opt) in &p.opts {
+                let on = conf.opts().contains(&name.as_str());
+                v.push("-mllvm".into());
+                v.push(format!("-{opt}={on}"));
+            }
         }
         v
+    }
+
+    /// Controlla che le ottimizzazioni di ogni configurazione esistano tra quelle dei pass
+    /// che la configurazione attiva (es. `ripme` è dei pass delle store: `func+ripme` è un
+    /// errore, come un nome che toolchain.toml non dichiara).
+    pub(crate) fn check(&self, builds: &NonEmptySet<BuildConf>) -> Result<()> {
+        for conf in builds.iter().copied() {
+            let known: Vec<&str> = self
+                .active_passes(conf)
+                .flat_map(|p| p.opts.keys().map(String::as_str))
+                .collect();
+            for o in conf.opts() {
+                if !known.contains(o) {
+                    let hint = if known.is_empty() {
+                        format!("{} has no optimizations", conf.base.name())
+                    } else {
+                        format!("known for {}: {}", conf.base.name(), known.join(", "))
+                    };
+                    bail!("{conf}: unknown optimization '{o}' ({hint}; see passes.*.opts)");
+                }
+            }
+        }
+        Ok(())
     }
 
     /// I pass attivi in `conf`: quelli delle protezioni che la configurazione prevede.
@@ -249,8 +290,8 @@ impl Toolchain {
             (conf.protects_functions(), &self.passes.functions),
             (conf.protects_stores(), &self.passes.stores),
         ]
-            .into_iter()
-            .filter_map(|(on, p)| on.then_some(p))
+        .into_iter()
+        .filter_map(|(on, p)| on.then_some(p))
     }
 
     pub(crate) fn link_flags(&self, conf: BuildConf) -> Vec<String> {
@@ -316,7 +357,23 @@ impl Resolver<'_> {
                 bail!("mir: \"{m}\" must be a bare option name (e.g. x86-shadow-stack-pass)");
             }
         }
-        Ok(Passes { ir, mir: f.mir })
+        for (name, opt) in &f.opts {
+            let name_ok = !name.is_empty()
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+            if !name_ok {
+                bail!("opts: \"{name}\" must use lowercase letters, digits and -");
+            }
+            if opt.is_empty() || opt.starts_with('-') || opt.contains(['=', ' ', '\t']) {
+                bail!("opts.{name}: \"{opt}\" must be a bare cl::opt name, without - or =");
+            }
+        }
+        Ok(Passes {
+            ir,
+            mir: f.mir,
+            opts: f.opts,
+        })
     }
 
     /// Il valore del file, se presente; altrimenti $HOME/`default`.
@@ -360,7 +417,7 @@ mir = ["x86-shadow-stack-btr"]
 ir = ["/opt/ss/ShadowStack.so"]
 "#,
         )
-            .unwrap();
+        .unwrap();
         assert_eq!(tc.interp, Path::new("/opt/rt/ld-shadow.so"));
         let stats = ["-save-stats=obj"];
         assert_eq!(tc.compile_flags(BuildConf::Vanilla), stats);
@@ -380,15 +437,61 @@ ir = ["/opt/ss/ShadowStack.so"]
                 "-x86-shadow-stack-btr"
             ]
         );
-        assert!(tc.link_flags(BuildConf::RuntimeOnly)
-            .contains(&"-Wl,--dynamic-linker=/opt/rt/ld-shadow.so".to_string()));
+        assert!(
+            tc.link_flags(BuildConf::RuntimeOnly)
+                .contains(&"-Wl,--dynamic-linker=/opt/rt/ld-shadow.so".to_string())
+        );
+    }
+
+    #[test]
+    fn optimizations_explicit() {
+        let tc = load_str(
+            r#"
+clang = "/usr/bin/clang"
+[passes.functions]
+mir = ["x86-shadow-stack-func-pass"]
+[passes.stores]
+mir = ["x86-shadow-stack-mask-pass"]
+opts = { ripme = "x86-shadow-stack-mask-ripme" }
+"#,
+        )
+        .unwrap();
+        let naive: BuildConf = "mask".parse().unwrap();
+        let ripme: BuildConf = "mask+ripme".parse().unwrap();
+        assert_eq!(
+            tc.compile_flags(naive),
+            [
+                "-save-stats=obj",
+                "-mllvm",
+                "-x86-shadow-stack-mask-pass",
+                "-mllvm",
+                "-x86-shadow-stack-mask-ripme=false"
+            ]
+        );
+        assert!(
+            tc.compile_flags(ripme)
+                .contains(&"-x86-shadow-stack-mask-ripme=true".to_string())
+        );
+        // func non ha i pass delle store: nessuna opzione di mascheramento
+        assert!(
+            !tc.compile_flags(BuildConf::FunctionProtection)
+                .iter()
+                .any(|f| f.contains("ripme"))
+        );
+        let ok: NonEmptySet<BuildConf> = "full,full+ripme".parse().unwrap();
+        assert!(tc.check(&ok).is_ok());
+        let wrong: NonEmptySet<BuildConf> = "func+ripme".parse().unwrap();
+        assert!(tc.check(&wrong).is_err());
+        let unknown: NonEmptySet<BuildConf> = "full+nope".parse().unwrap();
+        assert!(tc.check(&unknown).is_err());
     }
 
     #[test]
     fn passes_rejected() {
         let relative = "clang = \"/usr/bin/clang\"\n[passes.stores]\nir = [\"build/x.so\"]\n";
         assert!(load_str(relative).is_err());
-        let dashed = "clang = \"/usr/bin/clang\"\n[passes.functions]\nmir = [\"-x86-shadow-stack-pass\"]\n";
+        let dashed =
+            "clang = \"/usr/bin/clang\"\n[passes.functions]\nmir = [\"-x86-shadow-stack-pass\"]\n";
         assert!(load_str(dashed).is_err());
     }
 }

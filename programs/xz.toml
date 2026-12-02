@@ -25,3 +25,17 @@ name = "ctest"
 cwd = "{build}/build"
 cmd = ["ctest", "-j{jobs}", "--output-on-failure"]
 failures = "ctest"
+
+# ---- benchmark --------------------------------------------------------------------------
+# Compressione di Silesia (211 MB, in {assets}, fuori da git) con un thread su una CPU,
+# uscita scartata. Il match finder bt4 di LZMA2 aggiorna hash e albero per ogni byte in
+# ingresso: molte store a indirizzi calcolati nel codice strumentato (liblzma).
+[bench]
+repeat = 5
+warmup = 1
+
+[[bench.case]]
+kind = "single"
+name = "compress-6"
+cmd = ["sh", "-c", "exec {prefix}/xz -T1 -6 -c {assets}/silesia.tar > /dev/null"]
+cpus = "1"
