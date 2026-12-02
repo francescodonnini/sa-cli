@@ -37,9 +37,12 @@ kind = "single"
 name = "bench"
 cmd = ["{prefix}/php", "-n", "{src}/Zend/bench.php"]
 metric = "time"
+cpus = "1"
+
 
 [[bench.case]]
 kind = "single"
 name = "micro_bench"
 cmd = ["{prefix}/php", "-n", "{src}/Zend/micro_bench.php"]
 metric = "time"
+cpus = "1"

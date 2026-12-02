@@ -73,3 +73,67 @@ stop = "QUIT"
 client = { cmd = ["{repos.wrk}/wrk", "-t2", "-c64", "-d10s",
     "http://127.0.0.1:18080/small.html"], cpus = "2,3" }
 metric = "wrk"
+
+[[bench.case]]
+kind = "client-server"
+name = "100k"
+server = { cmd = ["sh", "-c", """\
+mkdir -p {build}/bench-run/html {build}/bench-run/logs && \
+cp {assets}/nginx.conf {build}/bench-run/nginx.conf && \
+cp {src}/docs/html/index.html {build}/bench-run/html/small.html && \
+head -c 102400 {src}/src/http/ngx_http_core_module.c > {build}/bench-run/html/100k.html && \
+cp {build}/bench-run/html/100k.html {build}/bench-run/html/gzip.html && \
+exec {prefix}/sbin/nginx -p {build}/bench-run -c nginx.conf"""], cpus = "1" }
+ready = { tcp = "127.0.0.1:18080" }
+stop = "QUIT"
+client = { cmd = ["{repos.wrk}/wrk", "-t2", "-c64", "-d10s",
+    "http://127.0.0.1:18080/100k.html"], cpus = "2,3" }
+metric = "wrk"
+
+[[bench.case]]
+kind = "client-server"
+name = "gzip"
+server = { cmd = ["sh", "-c", """\
+mkdir -p {build}/bench-run/html {build}/bench-run/logs && \
+cp {assets}/nginx.conf {build}/bench-run/nginx.conf && \
+cp {src}/docs/html/index.html {build}/bench-run/html/small.html && \
+head -c 102400 {src}/src/http/ngx_http_core_module.c > {build}/bench-run/html/100k.html && \
+cp {build}/bench-run/html/100k.html {build}/bench-run/html/gzip.html && \
+exec {prefix}/sbin/nginx -p {build}/bench-run -c nginx.conf"""], cpus = "1" }
+ready = { tcp = "127.0.0.1:18080" }
+stop = "QUIT"
+client = { cmd = ["{repos.wrk}/wrk", "-t2", "-c64", "-d10s",
+    "-H", "Accept-Encoding: gzip", "http://127.0.0.1:18080/gzip.html"], cpus = "2,3" }
+metric = "wrk"
+
+[[bench.case]]
+kind = "client-server"
+name = "close"
+server = { cmd = ["sh", "-c", """\
+mkdir -p {build}/bench-run/html {build}/bench-run/logs && \
+cp {assets}/nginx.conf {build}/bench-run/nginx.conf && \
+cp {src}/docs/html/index.html {build}/bench-run/html/small.html && \
+head -c 102400 {src}/src/http/ngx_http_core_module.c > {build}/bench-run/html/100k.html && \
+cp {build}/bench-run/html/100k.html {build}/bench-run/html/gzip.html && \
+exec {prefix}/sbin/nginx -p {build}/bench-run -c nginx.conf"""], cpus = "1" }
+ready = { tcp = "127.0.0.1:18080" }
+stop = "QUIT"
+client = { cmd = ["{repos.wrk}/wrk", "-t2", "-c64", "-d10s",
+    "-H", "Connection: close", "http://127.0.0.1:18080/small.html"], cpus = "2,3" }
+metric = "wrk"
+
+[[bench.case]]
+kind = "client-server"
+name = "proxy"
+server = { cmd = ["sh", "-c", """\
+mkdir -p {build}/bench-run/html {build}/bench-run/logs && \
+cp {assets}/nginx.conf {build}/bench-run/nginx.conf && \
+cp {src}/docs/html/index.html {build}/bench-run/html/small.html && \
+head -c 102400 {src}/src/http/ngx_http_core_module.c > {build}/bench-run/html/100k.html && \
+cp {build}/bench-run/html/100k.html {build}/bench-run/html/gzip.html && \
+exec {prefix}/sbin/nginx -p {build}/bench-run -c nginx.conf"""], cpus = "1" }
+ready = { tcp = "127.0.0.1:18080" }
+stop = "QUIT"
+client = { cmd = ["{repos.wrk}/wrk", "-t2", "-c64", "-d10s",
+    "http://127.0.0.1:18080/proxy/small.html"], cpus = "2,3" }
+metric = "wrk"

@@ -44,3 +44,13 @@ failures = "sqlite"
 [[test.suite]]
 name = "threadtest3"
 cmd = ["./threadtest3"]
+
+[bench]
+repeat = 5
+warmup = 1
+
+[[bench.case]]
+kind = "single"
+name = "speedtest1"
+cmd = ["{prefix}/speedtest1", "--memdb", "--size", "200"]
+cpus = "1"

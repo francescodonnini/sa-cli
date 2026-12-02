@@ -29,3 +29,21 @@ verify = ["build/duckdb", "build/test/unittest", "build/benchmark/benchmark_runn
 name = "unittest"
 cmd = ["build/test/unittest"]
 failures = "catch2"
+
+# ---- benchmark --------------------------------------------------------------------------
+# benchmark_runner sulle 22 query TPC-H a scala 1, un thread su una CPU. Il runner fa per
+# ogni query un'esecuzione a freddo e 5 misurate, e confronta ogni risposta con quella di
+# riferimento: il valore è la mediana delle 5, in ms. Al primo giro di ogni configurazione
+# genera i dati (dbgen, circa 1 GB) in duckdb_benchmark_data/ nella cartella di build, fuori
+# dai tempi; i giri successivi li riusano.
+# --threads=1: il default è il numero di core della macchina, che ignora taskset.
+[bench]
+repeat = 3
+warmup = 0
+
+[[bench.case]]
+kind = "single"
+name = "tpch-sf1"
+cmd = ["build/benchmark/benchmark_runner", "--threads=1", "benchmark/tpch/sf1/.*"]
+cpus = "1"
+metric = "duckdb"

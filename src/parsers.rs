@@ -18,6 +18,8 @@ pub enum MetricParser {
     RedisBenchmark,
     /// pgbench: tps e latenza media; errore con transazioni fallite
     Pgbench,
+    /// benchmark_runner di DuckDB: la mediana delle esecuzioni misurate di ogni benchmark
+    Duckdb,
     /// runcpu di SPEC CPU 2017: il tempo di ogni benchmark, dai CSV che runcpu indica
     /// nell'output ("format: CSV -> ...")
     Spec,
@@ -80,6 +82,7 @@ impl MetricParser {
             MetricParser::Wrk => wrk(log),
             MetricParser::RedisBenchmark => redis_benchmark(log),
             MetricParser::Pgbench => pgbench(log),
+            MetricParser::Duckdb => duckdb(log),
             MetricParser::Spec => spec_times(log),
         }
     }
@@ -106,8 +109,10 @@ pub enum FailureParser {
     Tap,
 }
 
-/// Conteggi di una suite. L'unità dipende dal formato: un test per TAP (pg_regress),
-/// un file per prove.
+/// Conteggi di una suite, sempre per singolo test dove il formato lo permette: TAP
+/// (pg_regress), prove, regrtest, testrunner di SQLite, runtest di Redis, Catch2, run-tests
+/// di PHP (un file .phpt è un test). Eccezioni: ctest conta i test registrati (spesso un
+/// programma ciascuno), spec i benchmark.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub(crate) struct Counts {
     pub total: usize,
@@ -171,14 +176,20 @@ impl FailureParser {
                 }
             }
             if prove {
-                if let Some(n) = prove_files(l) {
+                if let Some(n) = prove_tests(l) {
                     c.total += n;
-                } else if prove_skipped(l) {
-                    c.skipped += 1;
-                } else if let Some(name) = prove_failed(l) {
-                    c.failed += 1;
+                } else if let Some((name, n)) = prove_failed(l) {
+                    c.failed += n;
                     failed.push(qualify(dir, name));
                 }
+            }
+        }
+        // prove in modalità verbosa (prove -v, make test V=1 in OpenSSL): ogni test ha la sua
+        // riga TAP, quindi i conteggi si fanno direttamente, saltati compresi, invece di
+        // prenderli dal riepilogo "Files=, Tests=" che non separa i saltati
+        if self == FailureParser::Prove {
+            if let Some(v) = tap_leaves(log) {
+                c = v;
             }
         }
         failed.sort();
@@ -190,20 +201,54 @@ impl FailureParser {
     }
 }
 
+/// Conta i singoli test di un output TAP verboso, a qualunque livello di annidamento. Un
+/// sottotest TAP stampa prima i figli (rientrati) e poi una riga riassuntiva al livello del
+/// padre: quella riga non è un test a sé e non conta. Si riconosce perché la riga TAP che la
+/// precede è più rientrata. `None` se l'output non ha righe TAP (prove non verboso).
+fn tap_leaves(log: &str) -> Option<Counts> {
+    let mut c = Counts::default();
+    let mut prev_indent: Option<usize> = None;
+    for l in log.lines() {
+        let t = l.trim_start();
+        // intestazione di un file di prove ("t/x.t .. "): i livelli ripartono da capo
+        if t.split_whitespace().next().is_some_and(is_test_file) && !l.starts_with(' ') {
+            prev_indent = None;
+            continue;
+        }
+        let Some((_, st)) = tap_result(t) else {
+            continue;
+        };
+        let indent = l.len() - t.len();
+        let parent = prev_indent.is_some_and(|p| p > indent);
+        prev_indent = Some(indent);
+        if parent {
+            continue;
+        }
+        c.total += 1;
+        match st {
+            Status::Failed => c.failed += 1,
+            Status::Skipped => c.skipped += 1,
+            Status::Passed => {}
+        }
+    }
+    (c.total > 0).then_some(c)
+}
+
 enum Status {
     Passed,
     Failed,
     Skipped,
 }
 
-/// regrtest di CPython: "N tests OK.", "Total test files: run=A/B failed=F ..." e l'elenco
-/// rientrato sotto "N tests failed:". Tutto ciò che non è passato né fallito (saltati,
-/// risorse negate, file senza test) conta come saltato. Senza riepilogo, regrtest non è
-/// arrivato alla fine.
+/// regrtest di CPython. I conteggi sono per singolo test, da "Total tests: run=N
+/// failures=F skipped=S" (unittest conta i saltati tra gli eseguiti). L'elenco dei falliti
+/// resta per file: è quello che regrtest stampa, rientrato sotto "N tests failed:" ("tests"
+/// lì sono i moduli). Un file che va in crash non produce risultati di unittest: i falliti
+/// sono almeno quanti i file falliti. Senza riepilogo, regrtest non è arrivato alla fine.
 fn cpython(log: &str) -> Outcome {
-    let mut total: Option<usize> = None;
-    let mut failed_n = 0;
-    let mut ok = 0;
+    let num = |v: &str| v.replace(',', "").parse::<usize>().ok();
+    let mut tests: Option<Counts> = None;
+    let mut files_failed = 0;
     let mut failed = Vec::new();
     let mut in_list = false;
     for l in log.lines() {
@@ -215,47 +260,38 @@ fn cpython(log: &str) -> Outcome {
             in_list = false;
         }
         let t = l.trim();
-        if let Some(rest) = t.strip_prefix("Total test files:") {
+        if let Some(rest) = t.strip_prefix("Total tests:") {
+            let mut c = Counts::default();
             for kv in rest.split_whitespace() {
                 match kv.split_once('=') {
-                    Some(("run", v)) => {
-                        total = v
-                            .split('/')
-                            .nth(1)
-                            .and_then(|n| n.replace(',', "").parse().ok())
-                    }
-                    Some(("failed", v)) => failed_n = v.replace(',', "").parse().unwrap_or(0),
+                    Some(("run", v)) => c.total = num(v).unwrap_or(0),
+                    Some(("failures" | "errors", v)) => c.failed += num(v).unwrap_or(0),
+                    Some(("skipped", v)) => c.skipped = num(v).unwrap_or(0),
                     _ => {}
                 }
             }
-        } else if let Some(n) = t
-            .strip_suffix(" tests OK.")
-            .or_else(|| t.strip_suffix(" test OK."))
-        {
-            ok = n
-                .trim_start_matches("All ")
-                .replace(',', "")
-                .parse()
-                .unwrap_or(0);
+            tests = Some(c);
+        } else if let Some(rest) = t.strip_prefix("Total test files:") {
+            for kv in rest.split_whitespace() {
+                if let Some(("failed", v)) = kv.split_once('=') {
+                    files_failed = num(v).unwrap_or(0);
+                }
+            }
         } else if t.ends_with(" failed:") && t.starts_with(|c: char| c.is_ascii_digit()) {
             in_list = true;
         }
     }
-    let Some(total) = total else {
+    let Some(mut c) = tests else {
         return Outcome {
             counts: None,
             failed: vec!["(no summary: regrtest did not finish)".into()],
         };
     };
+    c.failed = c.failed.max(files_failed);
     failed.sort();
     failed.dedup();
-    let skipped = total.saturating_sub(ok + failed_n);
     Outcome {
-        counts: Some(Counts {
-            total,
-            failed: failed_n,
-            skipped,
-        }),
+        counts: Some(c),
         failed,
     }
 }
@@ -529,24 +565,13 @@ fn is_test_file(name: &str) -> bool {
     name.ends_with(".t") || name.ends_with(".pl")
 }
 
-/// "Files=5, Tests=233, ..." -> 5 (file eseguiti da una invocazione di prove)
-fn prove_files(l: &str) -> Option<usize> {
-    l.strip_prefix("Files=")?
-        .split(',')
-        .next()?
-        .trim()
-        .parse()
-        .ok()
-}
-
-/// `"t/010_tab_completion.pl .. skipped: readline is not supported"`
-fn prove_skipped(l: &str) -> bool {
-    let Some((name, rest)) = l.split_once(' ') else {
-        return false;
-    };
-    is_test_file(name)
-        && rest.starts_with("..")
-        && rest.trim_start_matches(['.', ' ']).starts_with("skipped")
+/// "Files=5, Tests=233, ..." -> 233: i singoli test eseguiti da una invocazione di prove,
+/// compresi quelli saltati con `skip` (prove non li separa senza -v). Un file saltato per
+/// intero ("t/x.t .. skipped: ...") non esegue test e non conta.
+fn prove_tests(l: &str) -> Option<usize> {
+    let rest = l.strip_prefix("Files=")?;
+    let tests = rest.split(',').find_map(|f| f.trim().strip_prefix("Tests="))?;
+    tests.trim().parse().ok()
 }
 
 /// Il numero che segue `label` in `s` (es. "Wstat: 256" -> 256).
@@ -560,10 +585,11 @@ fn num_after(s: &str, label: &str) -> Option<u64> {
         .ok()
 }
 
-/// Riga del "Test Summary Report" di prove per un file fallito. Il riepilogo compare anche
-/// senza errori (es. "TODO passed"): conta solo se il processo è uscito con errore o se
-/// qualche test è fallito.
-fn prove_failed(l: &str) -> Option<String> {
+/// Riga del "Test Summary Report" di prove per un file fallito: il nome e quanti suoi test
+/// sono falliti. Il riepilogo compare anche senza errori (es. "TODO passed"): conta solo se
+/// il processo è uscito con errore o se qualche test è fallito. Un file uscito con errore
+/// senza test falliti (crash, piano non rispettato) conta come un test fallito.
+fn prove_failed(l: &str) -> Option<(String, usize)> {
     let (name, rest) = l.split_once(char::is_whitespace)?;
     let rest = rest.trim_start();
     if !is_test_file(name) || !rest.starts_with("(Wstat") {
@@ -571,8 +597,9 @@ fn prove_failed(l: &str) -> Option<String> {
     }
     // se il formato non si legge, meglio un falso positivo che un fallimento perso
     let wstat = num_after(rest, "Wstat:").unwrap_or(1);
-    let failed = num_after(rest, "Failed:").unwrap_or(0);
-    (wstat != 0 || failed != 0).then(|| name.trim_start_matches("./").to_string())
+    let failed = num_after(rest, "Failed:").unwrap_or(0) as usize;
+    (wstat != 0 || failed != 0)
+        .then(|| (name.trim_start_matches("./").to_string(), failed.max(1)))
 }
 
 /// Rimuove le sequenze di escape ANSI (colori, stili): ESC '[' parametri lettera-finale.
@@ -853,6 +880,51 @@ fn spec_name(s: &str) -> Option<String> {
     None
 }
 
+/// `benchmark_runner` di DuckDB (su stderr): l'intestazione "name\trun\ttiming", poi una
+/// riga per esecuzione misurata, "<file .benchmark>\t<n>\t<secondi>". La prima esecuzione
+/// di ogni benchmark (a freddo) non viene stampata. Il valore è la mediana delle esecuzioni,
+/// in ms; il nome è il percorso senza "benchmark/" e ".benchmark" (es. "tpch/sf1/q01").
+/// ERROR, TIMEOUT e INCORRECT (risultato diverso da quello atteso) invalidano la misura: un
+/// risultato sbagliato in una configurazione protetta è un difetto da vedere, non un valore.
+fn duckdb(log: &str) -> Result<Vec<Sample>> {
+    let mut runs: Vec<(String, Vec<f64>)> = Vec::new();
+    let mut bad = Vec::new();
+    for l in log.lines() {
+        let f: Vec<&str> = l.split('\t').collect();
+        if f.len() != 3 || f[1].parse::<u32>().is_err() {
+            continue;
+        }
+        let name = f[0].strip_prefix("benchmark/").unwrap_or(f[0]);
+        let name = name.strip_suffix(".benchmark").unwrap_or(name);
+        let secs = match f[2].trim().parse::<f64>() {
+            Ok(v) => v,
+            Err(_) => {
+                bad.push(format!("{name} ({})", f[2].trim()));
+                continue;
+            }
+        };
+        match runs.iter_mut().find(|(n, _)| n == name) {
+            Some((_, v)) => v.push(secs),
+            None => runs.push((name.to_string(), vec![secs])),
+        }
+    }
+    if !bad.is_empty() {
+        bail!("duckdb: {}", bad.join(", "));
+    }
+    if runs.is_empty() {
+        bail!("duckdb: no benchmark results");
+    }
+    Ok(runs
+        .into_iter()
+        .map(|(name, mut v)| {
+            v.sort_by(f64::total_cmp);
+            let n = v.len();
+            let median = if n % 2 == 1 { v[n / 2] } else { (v[n / 2 - 1] + v[n / 2]) / 2.0 };
+            Sample::new(name, median * 1000.0, "ms", Better::Lower)
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1007,9 +1079,9 @@ Files=3, Tests=133,  1 wallclock secs
         assert_eq!(
             o.counts,
             Some(Counts {
-                total: 5,
+                total: 810,
                 failed: 1,
-                skipped: 1
+                skipped: 0
             })
         );
     }
@@ -1075,5 +1147,83 @@ Files=3, Tests=133,  1 wallclock secs
             "failed transactions: 3 (0.001%)",
         );
         assert!(pgbench(&failed).is_err());
+    }
+
+    #[test]
+    fn cpython_counts_tests() {
+        let log = "\
+== Tests result: FAILURE ==
+
+2 tests failed:
+    test_faulthandler test_sys
+
+Total duration: 1 min 30 sec
+Total tests: run=44,516 failures=3 skipped=2,084
+Total test files: run=538/538 failed=2 skipped=77
+Result: FAILURE
+";
+        let o = FailureParser::Cpython.parse(log);
+        assert_eq!(o.failed, ["test_faulthandler", "test_sys"]);
+        assert_eq!(
+            o.counts,
+            Some(Counts {
+                total: 44516,
+                failed: 3,
+                skipped: 2084
+            })
+        );
+        // un file in crash senza risultati di unittest: almeno un fallito per file
+        let crash = log.replace("failures=3 ", "");
+        assert_eq!(FailureParser::Cpython.parse(&crash).counts.unwrap().failed, 2);
+    }
+
+    #[test]
+    fn prove_verbose_counts_leaves() {
+        // formato di make test V=1 in OpenSSL: sottotest annidati, riga riassuntiva del padre
+        let log = "\
+90-test_async.t ..
+1..2
+    # Subtest: ../../test/asynctest
+    1..3
+    ok 1 - test_async_init_thread
+    not ok 2 - test_async_start_job
+    ok 3 - test_async_wait # skip no threads
+not ok 1 - running asynctest
+ok 2 - plain check
+05-test_bf.t ..
+1..1
+ok 1 - running bftest
+Test Summary Report
+-------------------
+90-test_async.t (Wstat: 256 (exited 1) Tests: 2 Failed: 1)
+Files=2, Tests=3,  1 wallclock secs
+";
+        let o = FailureParser::Prove.parse(log);
+        assert_eq!(o.failed, ["90-test_async.t"]);
+        assert_eq!(
+            o.counts,
+            Some(Counts {
+                total: 5,
+                failed: 1,
+                skipped: 1
+            })
+        );
+    }
+
+    #[test]
+    fn duckdb_runner() {
+        let log = "Starting benchmark run.\nname\trun\ttiming\n\
+benchmark/tpch/sf1/q01.benchmark\t1\t0.120000\n\
+benchmark/tpch/sf1/q01.benchmark\t2\t0.100000\n\
+benchmark/tpch/sf1/q01.benchmark\t3\t0.110000\n\
+benchmark/tpch/sf1/q02.benchmark\t1\t0.030000\n\
+benchmark/tpch/sf1/q02.benchmark\t2\t0.040000\n";
+        let s = duckdb(log).unwrap();
+        assert_eq!(s.len(), 2);
+        assert_eq!(s[0].metric, "tpch/sf1/q01");
+        assert!((s[0].value - 110.0).abs() < 1e-9);
+        assert!((s[1].value - 35.0).abs() < 1e-9);
+        let bad = log.to_string() + "benchmark/tpch/sf1/q03.benchmark\t1\tINCORRECT\nINCORRECT RESULT: ...\n";
+        assert!(duckdb(&bad).unwrap_err().to_string().contains("tpch/sf1/q03 (INCORRECT)"));
     }
 }
