@@ -95,10 +95,12 @@ impl BuildConf {
         self.to_string()
     }
 
-    /// Come `name`, ma con `.` al posto di `+`: per gli strumenti che accettano solo lettere,
-    /// cifre, `-`, `_` e `.` (es. le label di runcpu in SPEC).
+    /// Come `name`, ma con `_` al posto di `+`: per gli strumenti che accettano solo lettere,
+    /// cifre, `-`, `_` e `.` (es. le label di runcpu in SPEC). Non `.`: con una label che
+    /// contiene un punto runcpu non trova più gli eseguibili. `_` non compare nei nomi delle
+    /// ottimizzazioni ([a-z0-9-]), quindi il nome resta non ambiguo.
     pub fn id(self) -> String {
-        self.name().replace('+', ".")
+        self.name().replace('+', "_")
     }
 
     pub fn protects_functions(self) -> bool {
@@ -207,7 +209,7 @@ mod tests {
         let b: BuildConf = "full+abc+ripme+abc".parse().unwrap();
         assert_eq!(a, b);
         assert_eq!(a.name(), "full+abc+ripme");
-        assert_eq!(a.id(), "full.abc.ripme");
+        assert_eq!(a.id(), "full_abc_ripme");
         assert_eq!(format!("{:<12}|", BuildConf::Full), "full        |");
         assert_eq!("vanilla".parse::<BuildConf>().unwrap(), BuildConf::Vanilla);
         assert!(a.protects_stores() && a.protects_functions());

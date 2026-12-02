@@ -120,10 +120,10 @@ struct ProtectionsFile {
 ///                                    e stats/<pass>.csv (statistiche dei pass)
 /// <targets>/<programma>/<conf>       installazione (prefix)
 /// ```
-/// `<conf>` è il nome completo della configurazione, ottimizzazioni comprese
-/// (`build-full+ripme`): ogni variante ha le sue cartelle.
-/// I file di btp stanno fuori da `build` perché, con copy_source, `build` è un albero di
-/// sorgenti che alcuni test ispezionano (es. t/whitespace.t di memcached).
+/// `<conf>` è l'id della configurazione, ottimizzazioni comprese (`build-full_ripme` per
+/// `full+ripme`): ogni variante ha le sue cartelle. L'id e non il nome perché alcuni strumenti
+/// usano i percorsi dentro espressioni regolari senza escape, e `+` è un quantificatore
+/// (runcpu di SPEC cancella gli eseguibili dalle cartelle di esecuzione se output_root ha un `+`).
 pub(crate) struct Layout {
     pub build: PathBuf,
     pub meta: PathBuf,
@@ -135,12 +135,13 @@ pub(crate) struct Layout {
 impl Layout {
     fn new(targets: &Path, program: &str, conf: BuildConf, source: PathBuf) -> Layout {
         let base = targets.join(program);
-        let meta = base.join(format!("btp-{conf}"));
+        let id = conf.id();
+        let meta = base.join(format!("btp-{id}"));
         Layout {
-            build: base.join(format!("build-{conf}")),
+            build: base.join(format!("build-{id}")),
             report: meta.join("statistics.csv"),
             meta,
-            prefix: base.join(conf.name()),
+            prefix: base.join(&id),
             source,
         }
     }
